@@ -80,11 +80,15 @@ p_ccs e = do
   run e $ snapshot "agda-now"
   resume e
 
-main = snapshotRun "agda-now" $ \e -> do
+main = snapshotRun "/home/matt/.local/share/ghc-debug/debuggee/snapshots/cabal-ghc-multi" $ \e -> do
   retainers <- run e $ do
     rroots <- gcRoots
-    findRetainersOfConstructor Nothing rroots "UnlinkedBCO"
-  mapM_ (print . head) retainers
+    --findRetainersOfConstructor Nothing rroots "UnlinkedBCO"
+    c1 <- count rroots
+    c2 <- parCount rroots
+    return (c1, c2)
+
+  print retainers
 
 
 --

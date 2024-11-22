@@ -72,15 +72,16 @@ singletonTPF k s es = TypePointsFrom (Map.singleton k s)
 
 -- | Perform a "type points from" heap census
 typePointsFrom :: [ClosurePtr] -> DebugM TypePointsFrom
-typePointsFrom cs = traceParFromM funcs (map (ClosurePtrWithInfo Root) cs)
+typePointsFrom cs = traceParFromWithState funcs (map (ClosurePtrWithInfo Root) cs)
 
   where
-    nop = const (return mempty)
-    nop2 = const (return mempty)
-    funcs = TraceFunctionsIO nop nop nop clos visit nop2 nop (const nop2)
+    nop2 :: forall a b s . Monoid s => a -> b -> DebugM s
+    nop2 = const (const (return mempty))
+    nop3 = const (const (const (return mempty)))
+    funcs = TraceFunctionsIO nop2 nop2 nop2 clos visit nop2 nop2 nop3
 
-    visit :: ClosurePtr -> Context -> DebugM TypePointsFrom
-    visit cp ctx = do
+    visit :: WorkerId -> ClosurePtr -> Context -> DebugM TypePointsFrom
+    visit _ cp ctx = do
       sc <- dereferenceClosure cp
       let k = tableId $ info (noSize sc)
           v = mkCS cp (dcSize sc)
@@ -91,9 +92,9 @@ typePointsFrom cs = traceParFromM funcs (map (ClosurePtrWithInfo Root) cs)
 
 
 
-    clos :: ClosurePtr -> SizedClosure -> Context
+    clos :: WorkerId -> ClosurePtr -> SizedClosure -> Context
               -> DebugM (Context, TypePointsFrom, DebugM () -> DebugM ())
-    clos cp sc ctx = do
+    clos _ cp sc ctx = do
       let k = tableId $ info (noSize sc)
       let s :: Size
           s = dcSize sc

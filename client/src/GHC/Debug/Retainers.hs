@@ -3,6 +3,7 @@
 -- | Functions for computing retainers
 module GHC.Debug.Retainers
   ( findRetainers
+  , findRetainersIncremental
   , findRetainersOf
   , findRetainersOfConstructor
   , findRetainersOfConstructorExact
@@ -32,6 +33,11 @@ import Data.Word
 addOne :: a -> (Maybe Int, [a]) -> (Maybe Int, [a])
 addOne _ (Just 0, cp) = (Just 0, cp)
 addOne cp (n, cps)    = (subtract 1 <$> n, cp : cps)
+
+addOne' :: Maybe Int -> Maybe Int
+addOne' (Just 0) = Just 0
+addOne' Nothing = Nothing
+addOne' n = subtract 1 <$> n
 
 data EraRange
   = EraRange { startEra :: Word64, endEra :: Word64} -- inclusive
@@ -167,6 +173,36 @@ findRetainers limit filter rroots = (\(_, r, _) -> snd r) <$> runRWST (traceFrom
         local (cp:) k
       else do
         (lim, _) <- get
+        case lim of
+          Just 0 -> return ()
+          _ -> local (cp:) k
+
+-- |  From the given roots, find retainer paths to closures which satisfy the filter.
+-- The callback is called immediately when each sample is found.
+findRetainersIncremental :: Maybe Int
+  -> ClosureFilter
+  -> [ClosurePtr]
+  -> ([ClosurePtr] -> DebugM ()) -- ^ What to do with each sample when we find it.
+  -> DebugM ()
+findRetainersIncremental limit filter rroots add_new_sample = () <$ execRWST (traceFromM funcs rroots) [] limit
+  where
+    funcs = justClosures closAccum
+    -- Add clos
+    closAccum  :: ClosurePtr
+               -> SizedClosure
+               -> RWST [ClosurePtr] () (Maybe Int) DebugM ()
+               -> RWST [ClosurePtr] () (Maybe Int) DebugM ()
+    closAccum _ (noSize -> WeakClosure {}) _ = return ()
+    closAccum cp sc k = do
+      ctx <- ask
+      b <- lift $ matchesFilter filter cp sc ctx
+      if b
+      then do
+        modify' addOne'
+        lift $ add_new_sample (cp : ctx)
+        local (cp:) k
+      else do
+        lim <- get
         case lim of
           Just 0 -> return ()
           _ -> local (cp:) k

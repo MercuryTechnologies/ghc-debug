@@ -12,6 +12,7 @@ module IOTree
   , RowCtx(..)
   , ioTree
   , setIOTreeRoots
+  , addIOTreeRoots
   , getIOTreeRoots
   , renderIOTree
   , handleIOTreeEvent
@@ -65,6 +66,9 @@ data RowCtx = NotLastRow | LastRow
 
 setIOTreeRoots :: [node] -> IOTree node name ->  IOTree node name
 setIOTreeRoots newRoots iot = iot { _roots = (nodeToTreeNode (_getChildren iot) <$> newRoots) }
+
+addIOTreeRoots :: [node] -> IOTree node name ->  IOTree node name
+addIOTreeRoots newRoots iot = iot { _roots = (_roots iot ++ (nodeToTreeNode (_getChildren iot) <$> newRoots)) }
 
 getIOTreeRoots :: IOTree node name -> [node]
 getIOTreeRoots iot = map _node (_roots iot)

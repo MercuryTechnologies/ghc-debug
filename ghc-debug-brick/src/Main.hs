@@ -60,6 +60,7 @@ import Data.ByteUnits
 import Data.Time.Format
 import Data.Time.Clock
 import qualified Numeric
+import Data.IORef
 
 
 drawSetup :: Text -> Text -> GenericList Name Seq.Seq SocketInfo -> Widget Name
@@ -680,7 +681,16 @@ handleMain dbg e = do
                     & last_run_time .~ Just (desc, runtime)
                     & footerMode .~ FooterInfo
             AsyncFinished action -> action
-    _ | Nothing <- view running_task os ->
+            NewRetainerSample new_samples -> do
+              let tree = view treeMode os
+              case tree of
+                Retainer render t -> do
+                  let root = RetainerStackRoot (head new_samples)
+                  put $ os & treeMode .~ Retainer render (addIOTreeRoots [root] t)
+                _ ->
+                  -- If a sample is recieved but not displaying a retainer view in the tree for some reason, just ignore it.
+                  return ()
+    _ ->
       case view keybindingsMode os of
         KeybindingsShown ->
           case e of
@@ -732,7 +742,6 @@ handleMain dbg e = do
         NoOverlay -> case view footerMode os of
           FooterInput fm form -> inputFooterHandler dbg fm form (handleMainWindowEvent dbg) (() <$ e)
           _ -> handleMainWindowEvent dbg (() <$ e)
-    _ -> return ()
 
 commandPickerMode :: OverlayMode
 commandPickerMode =
@@ -759,7 +768,7 @@ commandList :: Seq.Seq Command
 commandList =
   [ mkCommand  "Show key bindings"            (Vty.EvKey (KChar '?') []) (modify $ keybindingsMode .~ KeybindingsShown)
   , mkCommand  "Clear filters"                     (withCtrlKey 'w') (modify $ clearFilters)
-  , Command   "Search with current filters" (Just $ withCtrlKey 'f') searchWithCurrentFilters NoReq
+  , Command   "Search with current filters" (Just $ withCtrlKey 'f') searchWithCurrentFiltersIncremental NoReq
   , mkCommand  "Set search limit (default 100)"    (withCtrlKey 'l') (setFooterInputMode FSetResultSize)
   , mkCommand  "Saved/GC Roots"                    (withCtrlKey 's') (modify $ treeMode .~ savedAndGCRoots)
   , mkCommand  "Find Address"                      (withCtrlKey 'a') (setFooterInputMode (FClosureAddress True False))
@@ -860,9 +869,8 @@ inputFooterHandler _ _ _ k re = k re
 
 stringsAction :: Debuggee -> EventM n OperationalState ()
 stringsAction dbg = do
-  outside_os <- get
   -- TODO: Does not honour search limit at all
-  asyncAction "Counting strings" outside_os (stringsAnalysis Nothing dbg) $ \res -> do
+  asyncAction "Counting strings" (stringsAnalysis Nothing dbg) $ \res -> do
     os <- get
     let cmp (k, v) = length k * (S.size v)
     let sorted_res = maybe id take (_resultSize os) $ Prelude.reverse [(k, S.toList v ) | (k, v) <- (List.sortBy (comparing (S.size . snd)) (M.toList res))]
@@ -931,8 +939,7 @@ vSpace = txt "   "
 
 arrWordsAction :: Debuggee -> EventM n OperationalState ()
 arrWordsAction dbg = do
-  outside_os <- get
-  asyncAction "Counting ARR_WORDS" outside_os (arrWordsAnalysis Nothing dbg) $ \res -> do
+  asyncAction "Counting ARR_WORDS" (arrWordsAnalysis Nothing dbg) $ \res -> do
     os <- get
     let all_res = Prelude.reverse [(k, S.toList v ) | (k, v) <- (List.sortBy (comparing (\(k, v) -> fromIntegral (BS.length k) * S.size v)) (M.toList res))]
 
@@ -963,7 +970,7 @@ arrWordsAction dbg = do
           (padRight (Pad 1) $ (padLeft Brick.Max $ borderWithLabel (txt "Histogram") $ hLimit 100 $ words_histogram)))
 
         tree = mkIOTree dbg top_closure g_children renderArrWordsLines id
-    put (outside_os & resetFooter
+    put (os & resetFooter
             & treeMode .~ Searched renderWithHistogram tree
         )
 
@@ -973,9 +980,8 @@ data ThunkLine =
 
 thunkAnalysisAction :: Debuggee -> EventM n OperationalState ()
 thunkAnalysisAction dbg = do
-  outside_os <- get
   -- TODO: Does not honour search limit at all
-  asyncAction "Counting thunks" outside_os (thunkAnalysis dbg) $ \res -> do
+  asyncAction "Counting thunks"  (thunkAnalysis dbg) $ \res -> do
     os <- get
     let top_closure = Prelude.reverse [ ThunkLine k (cscount v) (sample v) | (k, v) <- (List.sortBy (comparing (cscount . snd)) (M.toList res))]
 
@@ -1004,19 +1010,24 @@ thunkAnalysisAction dbg = do
             & treeMode .~ Searched renderHeaderPane tree
         )
 
-
-searchWithCurrentFilters :: Debuggee -> EventM n OperationalState ()
-searchWithCurrentFilters dbg = do
+searchWithCurrentFiltersIncremental :: Debuggee -> EventM n OperationalState ()
+searchWithCurrentFiltersIncremental dbg = do
   outside_os <- get
   let mClosFilter = uiFiltersToFilter (_filters outside_os)
-  asyncAction "Searching for closures" outside_os (liftIO $ retainersOf (_resultSize outside_os) mClosFilter Nothing dbg) $ \cps -> do
+  (retTree, add_sample) <- liftIO $ mkIncrementalRetainerTree dbg
+  let ret_add_sample cps = do
+        let cps' = zipWith (\n cp -> (T.pack (show n),cp)) [0 :: Int ..] cps
+        res <- mapM (completeClosureDetails dbg) cps'
+        -- 1. Add the sample to the IOTree
+        add_sample res
+        -- 2. Update the IOTree
+        writeBChan (view event_chan outside_os) (NewRetainerSample res)
+
+  let new_os = (outside_os & treeMode .~ Retainer (renderClosureDetails . retainerNodeClosure) retTree)
+  put new_os
+  asyncAction "Searching for closures" (liftIO $ retainersOfIncremental (_resultSize outside_os) mClosFilter Nothing dbg ret_add_sample) $ \() -> do
     os <- get
-    let cps' = map (zipWith (\n cp -> (T.pack (show n),cp)) [0 :: Int ..]) cps
-    res <- liftIO $ mapM (mapM (completeClosureDetails dbg)) cps'
-    let tree = mkRetainerTree dbg res
-    put (os & resetFooter
-            & treeMode .~ Retainer renderClosureDetails tree
-        )
+    put (os & resetFooter)
 
 filterOrRun :: Debuggee -> Form Text () Name -> Bool -> (String -> Maybe a) -> (a -> [UIFilter]) -> EventM n OperationalState ()
 filterOrRun dbg form doRun parse createFilter =
@@ -1029,7 +1040,7 @@ filterOrRunM dbg form doRun parse createFilterM = do
       | doRun -> do
         newFilter <- createFilterM x
         modify $ setFilters newFilter
-        searchWithCurrentFilters dbg
+        searchWithCurrentFiltersIncremental dbg
       | otherwise -> do
         newFilter <- createFilterM x
         modify $ (resetFooter . addFilters newFilter)
@@ -1074,9 +1085,7 @@ dispatchFooterInput dbg (FFilterClosureSize invert) form = filterOrRun dbg form 
 dispatchFooterInput dbg (FFilterClosureType invert) form = filterOrRun dbg form False readMaybe (pure . UIClosureTypeFilter invert)
 dispatchFooterInput dbg (FFilterCcId runf invert) form = filterOrRun dbg form runf readMaybe (pure . UICcId invert)
 dispatchFooterInput dbg (FProfile lvl) form = do
-   outside_os <- get
-
-   asyncAction "Writing profile" outside_os (profile dbg lvl (T.unpack (formState form))) $ \res -> do
+   asyncAction "Writing profile" (profile dbg lvl (T.unpack (formState form))) $ \res -> do
     os <- get
     let top_closure = Prelude.reverse [ProfileLine k kargs v  | ((k, kargs), v) <- (List.sortBy (comparing (cssize . snd)) (M.toList res))]
 
@@ -1122,18 +1131,17 @@ dispatchFooterInput dbg (FProfile lvl) form = do
         )
 dispatchFooterInput _ FDumpArrWords form = do
    os <- get
-   let act node = asyncAction_ "dumping ARR_WORDS payload" os $
+   let act node = asyncAction_ "dumping ARR_WORDS payload" $
         case node of
           Just ClosureDetails{_closure = Closure{_closureSized = Debug.unDCS -> Debug.ArrWordsClosure{bytes, arrWords}}} ->
               BS.writeFile (T.unpack $ formState form) $ arrWordsBS (take (fromIntegral bytes) arrWords)
           _ -> pure ()
    case view treeMode os of
-      Retainer _ iotree -> act (ioTreeSelection iotree)
+      Retainer _ iotree -> act (fmap retainerNodeClosure $ ioTreeSelection iotree)
       SavedAndGCRoots _ -> act (ioTreeSelection (view treeSavedAndGCRoots os))
       Searched {} -> put (os & footerMessage "Dump for search mode not implemented yet")
 dispatchFooterInput _ FSetResultSize form = do
-   outside_os <- get
-   asyncAction "setting result size" outside_os (pure ()) $ \() -> do
+   asyncAction "setting result size" (pure ()) $ \() -> do
      os <- get
      case readMaybe $ T.unpack (formState form) of
        Just n
@@ -1141,14 +1149,22 @@ dispatchFooterInput _ FSetResultSize form = do
          | otherwise -> put (os & resultSize .~ (Just n))
        Nothing -> pure ()
 dispatchFooterInput dbg FSnapshot form = do
-   os <- get
-   asyncAction_ "Taking snapshot" os $ snapshot dbg (T.unpack (formState form))
+   asyncAction_ "Taking snapshot" $ snapshot dbg (T.unpack (formState form))
 
-asyncAction_ :: Text -> OperationalState -> IO a -> EventM n OperationalState ()
-asyncAction_ desc  os action = asyncAction desc os action (\_ -> return ())
+asyncAction_ :: Text -> IO a -> EventM n OperationalState ()
+asyncAction_ desc  action = asyncAction desc action (\_ -> return ())
 
-asyncAction :: Text -> OperationalState -> IO a -> (a -> EventM Name OperationalState ()) -> EventM n OperationalState ()
-asyncAction desc os action final = do
+setPendingTask :: ThreadId -> EventM n OperationalState ()
+setPendingTask tid = do
+  os <- get
+  case os ^. running_task of
+    Just oldTid -> liftIO $ killThread oldTid
+    Nothing -> pure ()
+  put $ os & running_task .~ Just tid
+
+asyncAction :: Text -> IO a -> (a -> EventM Name OperationalState ()) -> EventM n OperationalState ()
+asyncAction desc action final = do
+  eventChan <- view event_chan <$> get
   tid <- (liftIO $ forkIO $ do
     writeBChan eventChan (ProgressMessage desc)
     start <- getCurrentTime
@@ -1156,32 +1172,38 @@ asyncAction desc os action final = do
     end <- getCurrentTime
     writeBChan eventChan (AsyncFinished (final res))
     writeBChan eventChan (ProgressFinished desc (end `diffUTCTime` start)))
-  put $ os & running_task .~ Just tid
-           & resetFooter
-  where
-    eventChan = view event_chan os
+  setPendingTask tid
+  modify resetFooter
+
+-- Create a retainer tree which we can incrementally add retainer samples to when we recieve them.
+mkIncrementalRetainerTree :: Debuggee ->  IO (IOTree RetainerNode Name, [ClosureDetails] -> IO ())
+mkIncrementalRetainerTree dbg = do
+  info_map_ref <- liftIO $ newIORef M.empty
+
+  let add_new_sample :: [ClosureDetails] -> IO ()
+      add_new_sample new_samples = do
+        case List.uncons new_samples of
+          Just (k, v) -> do
+            let (kk,vv) = (toPtr (_closure k), zipWith (\n cp -> ((T.pack (show n)), (_closure cp))) [0 :: Int ..] v)
+            modifyIORef info_map_ref (M.insert kk vv)
+          Nothing -> return ()
 
 
-
-mkRetainerTree :: Debuggee -> [[ClosureDetails]] -> IOTree ClosureDetails Name
-mkRetainerTree dbg stacks = do
-  let stack_map = [ (cp, rest) | stack <- stacks, Just (cp, rest) <- [List.uncons stack]]
-      roots = map fst stack_map
-      info_map :: M.Map Ptr [(Text, (DebugClosure CCSPtr SrtCont PayloadCont ConstrDesc StackCont ClosurePtr))]
-      info_map = M.fromList [(toPtr (_closure k), zipWith (\n cp -> ((T.pack (show n)), (_closure cp))) [0 :: Int ..] v) | (k, v) <- stack_map]
-
-      lookup_c dbg' dc'@(ClosureDetails dc _ _) = do
+  let lookup_c dbg' (RetainerStackRoot dc'@(ClosureDetails dc _ _)) = do
         let ptr = toPtr dc
-            results = M.findWithDefault [] ptr info_map
+        info_map <- readIORef info_map_ref
+        let results = M.findWithDefault [] ptr info_map
         -- We are also looking up the children of the object we are retaining,
         -- and displaying them prior to the retainer stack
         cs <- getChildren dbg' dc'
         results' <- liftIO $ mapM (\(l, c) -> getClosureDetails dbg' l (ListFullClosure c)) results
-        return (cs ++ results')
-      -- And if it's not a closure, just do the normal thing
-      lookup_c dbg' dc' = getChildren dbg' dc'
+        return $ map RetainerStackChild (cs ++ results')
+      lookup_c dbg' (RetainerStackRoot dc) = fmap (map RetainerStackChild) $ getChildren dbg' dc
+      lookup_c dbg' (RetainerStackChild dc) = fmap (map RetainerStackChild) $ getChildren dbg' dc
 
-  mkIOTree dbg roots lookup_c renderInlineClosureDesc id
+  let tree = mkIOTree dbg [] lookup_c (renderInlineClosureDesc . retainerNodeClosure) id
+  return (tree, add_new_sample)
+
 
 resetFooter :: OperationalState -> OperationalState
 resetFooter l = (set footerMode FooterInfo l)

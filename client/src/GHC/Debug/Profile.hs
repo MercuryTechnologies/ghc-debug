@@ -158,24 +158,14 @@ closureCensusBy :: forall k v . (Semigroup v, Ord k)
                 -> [ClosurePtr] -> DebugM (Map.Map k v)
 closureCensusBy f cps = do
   () <$ precacheBlocks
-  MMap.getMonoidalMap <$> traceParFromM funcs (map (ClosurePtrWithInfo ()) cps)
+  MMap.getMonoidalMap <$> traceParFromWithState (justClosuresPar closAccum) (map (ClosurePtrWithInfo ()) cps)
   where
-    funcs = TraceFunctionsIO {
-               papTrace = const (return ())
-              , srtTrace = const (return ())
-              , stackTrace = const (return ())
-              , closTrace = closAccum
-              , visitedClosVal = const (const (return MMap.empty))
-              , visitedCcsVal = const (return MMap.empty)
-              , conDescTrace = const (return ())
-              , ccsTrace = const (const (return mempty))
-            }
     -- Add cos
-    closAccum  :: ClosurePtr
+    closAccum  :: WorkerId -> ClosurePtr
                -> SizedClosure
                -> ()
                -> DebugM ((), MMap.MonoidalMap k v, a -> a)
-    closAccum cp s () = do
+    closAccum _ cp s () = do
       r <- f cp s
       return . (\s' -> ((), s', id)) $ case r of
         Just (k, v) -> MMap.singleton k v

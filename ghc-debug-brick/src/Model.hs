@@ -49,6 +49,7 @@ data Event
   | ProgressMessage Text
   | ProgressFinished Text NominalDiffTime
   | AsyncFinished (EventM Name OperationalState ())
+  | NewRetainerSample [ClosureDetails] -- ^ A new retainer sample is available, and we need to update the retainer tree.
 
 
 initialAppState :: BChan Event -> AppState
@@ -129,8 +130,15 @@ data ClosureDetails = ClosureDetails
   | CCDetails Text CCPayload
   | LabelNode { _label :: Text } deriving Show
 
+data RetainerNode = RetainerStackRoot ClosureDetails -- ^ At the root, display the retainer stack as well
+                  | RetainerStackChild ClosureDetails -- ^ Not at the root, just display normal closure details
+
+retainerNodeClosure :: RetainerNode -> ClosureDetails
+retainerNodeClosure (RetainerStackRoot dc) = dc
+retainerNodeClosure (RetainerStackChild dc) = dc
+
 data TreeMode = SavedAndGCRoots (ClosureDetails -> Widget Name)
-              | Retainer (ClosureDetails -> Widget Name) (IOTree (ClosureDetails) Name)
+              | Retainer (RetainerNode -> Widget Name) (IOTree RetainerNode Name)
               | forall a . Searched (a -> Widget Name) (IOTree a Name)
 
 treeLength :: TreeMode -> Maybe Int

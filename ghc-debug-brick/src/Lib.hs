@@ -75,6 +75,7 @@ module Lib
 
     -- * Retainers
   , retainersOf
+  , retainersOfIncremental
   , findAllChildrenOfCCs
 
   -- * Counting
@@ -281,6 +282,17 @@ retainersOf n retainer_filter mroots dbg = do
     closfilter <- retainer_filter
     stack <- GD.findRetainers n closfilter roots
     traverse (\cs -> zipWith Closure cs <$> (GD.dereferenceClosures cs)) stack
+
+retainersOfIncremental :: Maybe Int -> DebugM ClosureFilter -> Maybe [ClosurePtr] -> Debuggee
+                       -> ([Closure] -> IO ()) -> IO ()
+retainersOfIncremental n retainer_filter mroots dbg add_new_sample = do
+  run dbg $ do
+    roots <- maybe GD.gcRoots return mroots
+    closfilter <- retainer_filter
+    GD.findRetainersIncremental n closfilter roots (\cs -> do
+      cs' <- zipWith Closure cs <$> (GD.dereferenceClosures cs)
+      GD.unsafeLiftIO $ add_new_sample cs')
+
 
 findAllChildrenOfCCs :: Int64 -> Debuggee -> IO (Set.Set CCSPtr)
 findAllChildrenOfCCs ccId dbg = do

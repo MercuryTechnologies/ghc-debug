@@ -6,6 +6,9 @@
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TupleSections #-}
+{-# LANGUAGE DeriveFunctor #-}
+{-# LANGUAGE DeriveTraversable #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
 -- | Functions to support the constant space traversal of a heap.
@@ -16,7 +19,15 @@
 -- The tracing functions create a thread for each MBlock which we
 -- traverse, closures are then sent to the relevant threads to be
 -- dereferenced and thread-local storage is accumulated.
-module GHC.Debug.ParTrace ( traceParFromM, tracePar, TraceFunctionsIO(..), ClosurePtrWithInfo(..) ) where
+module GHC.Debug.ParTrace ( traceParFromM
+                          , tracePar
+                          , traceParFromWithState
+                          , asyncTraceParFromWithState
+                          , justClosuresPar
+                          , WorkerId(..)
+                          , TraceFunctionsIO(..)
+                          , ClosurePtrWithInfo(..)
+                          , AsyncTraceResult(..)) where
 
 import           GHC.Debug.Types
 import           GHC.Debug.Client.Query
@@ -35,6 +46,7 @@ import Control.Concurrent.STM
 import Data.Bitraversable
 import Data.Coerce ( coerce )
 import GHC.Conc (numCapabilities)
+import qualified Data.Map as Map
 
 threads :: Int
 threads = numCapabilities
@@ -48,9 +60,8 @@ type OutChan = TChan
 -- * Outer map, segmented by MBlock
 --  * Inner map, blocks for that MBlock
 --    * Inner IOBitArray, visited information for that block
-data ThreadState s = ThreadState
+data ThreadState = ThreadState
   { visitedPtrs :: IM.IntMap (IM.IntMap (IOBitArray Word16))
-  , globalState :: IORef s
   }
 
 newtype ThreadInfo a = ThreadInfo (InChan (ClosurePtrWithInfo a))
@@ -75,37 +86,35 @@ getKeyTriple cp =
       mbk = fromIntegral raw_mbk `div` 8
   in (mbk, bk, fromIntegral offset)
 
-getMBlockKey :: ClosurePtr -> Int
+getMBlockKey :: ClosurePtr -> WorkerId
 getMBlockKey cp =
   let BlockPtr raw_bk = applyMBlockMask cp
   -- Not sure why I had to divide this by 4, but I did.
-  in (fromIntegral raw_bk `div` fromIntegral mblockMask `div` 4) `mod` threads
+  in WorkerId ((fromIntegral raw_bk `div` fromIntegral mblockMask `div` 4) `mod` threads)
 
 sendToChan :: TraceState a -> ClosurePtrWithInfo a -> DebugM ()
 sendToChan  ts cpi@(ClosurePtrWithInfo _ cp) = DebugM $ liftIO $ do
   let st = visited ts
-      mkey = getMBlockKey cp
+      WorkerId mkey = getMBlockKey cp
   case IM.lookup mkey st of
     Nothing -> error $ "Not enough chans:" ++ show mkey ++ show threads
     Just (ThreadInfo ic) -> atomically $ writeTChan ic cpi
 sendToChan ts cpi@(CCSPtrWithInfo ccsPtr) = DebugM $ liftIO $ do
   let st = visited ts
-      mkey = getMBlockKey (coerce ccsPtr)
+      WorkerId mkey = getMBlockKey (coerce ccsPtr)
   case IM.lookup mkey st of
     Nothing -> error $ "Not enough chans:" ++ show mkey ++ show threads
     Just (ThreadInfo ic) -> atomically $ writeTChan ic cpi
 
-initThread :: Monoid s =>
-              Int
-           -> TraceFunctionsIO a s
-           -> DebugM (ThreadInfo a, STM Bool, (ClosurePtrWithInfo a -> DebugM ()) -> DebugM (Async s))
+initThread :: WorkerId
+           -> TraceFunctionsIO a ()
+           -> DebugM (ThreadInfo a, STM Bool, (ClosurePtrWithInfo a -> DebugM ()) -> DebugM (Async ()))
 initThread n k = DebugM $ do
   e <- ask
   ic <- liftIO $ newTChanIO
   let oc = ic
-  ref <- liftIO $ newIORef mempty
   worker_active <- liftIO $ newTVarIO True
-  let start go = unsafeLiftIO $ async $ runSimple e $ workerThread n k worker_active ref go oc
+  let start go = unsafeLiftIO $ async $ runSimple e $ workerThread n k worker_active go oc
       finished = do
         active <- not <$> readTVar worker_active
         empty  <- isEmptyTChan ic
@@ -113,10 +122,10 @@ initThread n k = DebugM $ do
 
   return (ThreadInfo ic, finished, start)
 
-workerThread :: forall s a . Monoid s => Int -> TraceFunctionsIO a s -> TVar Bool -> IORef s -> (ClosurePtrWithInfo a -> DebugM ()) -> OutChan (ClosurePtrWithInfo a) -> DebugM s
-workerThread n k worker_active ref go oc = DebugM $ do
+workerThread :: forall a . WorkerId -> TraceFunctionsIO a () -> TVar Bool -> (ClosurePtrWithInfo a -> DebugM ()) -> OutChan (ClosurePtrWithInfo a) -> DebugM ()
+workerThread n k worker_active go oc = DebugM $ do
   d <- ask
-  r <- liftIO $ newIORef (ThreadState IM.empty ref)
+  r <- liftIO $ newIORef (ThreadState IM.empty)
   liftIO $ runSimple d (loop r)
   where
     loop r = do
@@ -132,8 +141,7 @@ workerThread n k worker_active ref go oc = DebugM $ do
         -- state for the thread. Each thread has a reference to all over
         -- threads, so the exception is only raised when ALL threads are
         -- waiting for work.
-        Left AsyncCancelled -> do
-          unsafeLiftIO $ readIORef ref
+        Left AsyncCancelled -> return ()
         Right cpi -> deref r cpi >> loop r
 
     deref r (ClosurePtrWithInfo a cp) = do
@@ -143,12 +151,10 @@ workerThread n k worker_active ref go oc = DebugM $ do
           unsafeLiftIO $ writeIORef r m'
           if b
             then do
-              s <- visitedClosVal k cp a
-              unsafeLiftIO $ modifyIORef' ref (s <>)
+              visitedClosVal k n cp a
             else do
               sc <- dereferenceClosure cp
-              (a', s, cont) <- closTrace k cp sc a
-              unsafeLiftIO $ modifyIORef' ref (s <>)
+              (a', (), cont) <- closTrace k n cp sc a
               cont (() <$ hextraverse (goCCS r) (gosrt r a') (gop r a') gocd (gos r a') (goc r . ClosurePtrWithInfo a') sc)
     deref r (CCSPtrWithInfo cp) = do
         m <- unsafeLiftIO $ readIORef r
@@ -157,12 +163,10 @@ workerThread n k worker_active ref go oc = DebugM $ do
           unsafeLiftIO $ writeIORef r m'
           if b
             then do
-              s <- visitedCcsVal k cp
-              unsafeLiftIO $ modifyIORef' ref (s <>)
+              visitedCcsVal k n cp
             else do
               ccs' <- dereferenceCCS cp
-              s <- ccsTrace k cp ccs'
-              unsafeLiftIO $ modifyIORef' ref (s <>)
+              ccsTrace k n cp ccs'
               () <$ bitraverse (goCCS r) goCC ccs'
 
     goc r c@(ClosurePtrWithInfo _i cp) =
@@ -175,12 +179,12 @@ workerThread n k worker_active ref go oc = DebugM $ do
     -- types as they are not as common.
     gos r a st = do
       st' <- dereferenceStack st
-      stackTrace k st'
+      stackTrace k n st'
       () <$ bitraverse (gosrt r a) (goc r . ClosurePtrWithInfo a) st'
 
     gocd d = do
       cd <- dereferenceConDesc d
-      conDescTrace k cd
+      conDescTrace k n cd
 
     goCCS r cp =
         let mkey = getMBlockKey (coerce cp)
@@ -193,12 +197,12 @@ workerThread n k worker_active ref go oc = DebugM $ do
 
     gop r a p = do
       p' <- dereferencePapPayload p
-      papTrace k p'
+      papTrace k n p'
       () <$ traverse (goc r . ClosurePtrWithInfo a) p'
 
     gosrt r a p = do
       p' <- dereferenceSRT p
-      srtTrace k p'
+      srtTrace k n p'
       () <$ traverse (goc r . ClosurePtrWithInfo a) p'
 
 
@@ -218,29 +222,129 @@ handleBlockLevel bk offset m = do
       unless res (writeArray bm offset True)
       return (m, res)
 
-checkVisit :: ClosurePtr -> ThreadState s -> IO (ThreadState s, Bool)
+checkVisit :: ClosurePtr -> ThreadState -> IO (ThreadState, Bool)
 checkVisit cp st = do
   let (mbk, bk, offset) = getKeyTriple cp
-      ThreadState v ref = st
+      ThreadState v = st
   case IM.lookup mbk v of
     Nothing -> do
       (st', res) <- handleBlockLevel bk offset IM.empty
-      return (ThreadState (IM.insert mbk st' v) ref, res)
+      return (ThreadState (IM.insert mbk st' v) , res)
     Just bm -> do
       (st', res) <- handleBlockLevel bk offset bm
-      return (ThreadState (IM.insert mbk st' v) ref, res)
+      return (ThreadState (IM.insert mbk st' v) , res)
+
+
+newtype WorkerId = WorkerId Int deriving (Eq, Ord)
 
 data TraceFunctionsIO a s =
-      TraceFunctionsIO { papTrace :: !(GenPapPayload ClosurePtr -> DebugM ())
-      , srtTrace :: !(GenSrtPayload ClosurePtr -> DebugM ())
-      , stackTrace :: !(GenStackFrames SrtCont ClosurePtr -> DebugM ())
-      , closTrace :: !(ClosurePtr -> SizedClosure -> a -> DebugM (a, s, DebugM () -> DebugM ()))
-      , visitedClosVal :: !(ClosurePtr -> a -> DebugM s)
-      , visitedCcsVal :: !(CCSPtr -> DebugM s)
-      , conDescTrace :: !(ConstrDesc -> DebugM ())
-      , ccsTrace :: !(CCSPtr -> CCSPayload -> DebugM s)
+      TraceFunctionsIO { papTrace :: !(WorkerId -> GenPapPayload ClosurePtr -> DebugM ())
+      , srtTrace :: !(WorkerId -> GenSrtPayload ClosurePtr -> DebugM ())
+      , stackTrace :: !(WorkerId -> GenStackFrames SrtCont ClosurePtr -> DebugM ())
+      , closTrace :: !(WorkerId -> ClosurePtr -> SizedClosure -> a -> DebugM (a, s, DebugM () -> DebugM ()))
+      , visitedClosVal :: !(WorkerId -> ClosurePtr -> a -> DebugM s)
+      , visitedCcsVal :: !(WorkerId -> CCSPtr -> DebugM s)
+      , conDescTrace :: !(WorkerId -> ConstrDesc -> DebugM ())
+      , ccsTrace :: !(WorkerId -> CCSPtr -> CCSPayload -> DebugM s)
       }
 
+justClosuresPar :: Monoid s =>
+                   (WorkerId -> ClosurePtr -> SizedClosure -> a -> DebugM (a, s, DebugM () -> DebugM ()))
+                -> TraceFunctionsIO a s
+justClosuresPar clos = TraceFunctionsIO
+  { papTrace = nop
+  , srtTrace = nop
+  , stackTrace = nop
+  , closTrace = clos
+  , visitedClosVal = const (const (const (return mempty)))
+  , visitedCcsVal = const (const (return mempty))
+  , conDescTrace = nop
+  , ccsTrace = const (const (const (return mempty)))
+  }
+  where
+    nop = const (const (return ()))
+
+-- | Accumulate state from each node
+stateAccumulator  :: Semigroup s => Map.Map WorkerId (IORef s)
+                  -> TraceFunctionsIO a s
+                  -> TraceFunctionsIO a ()
+stateAccumulator refs f =
+    TraceFunctionsIO
+      { papTrace = papTrace f
+      , srtTrace = srtTrace f
+      , stackTrace = stackTrace f
+      , closTrace = \wid cp sc a -> do
+          let ref = refs Map.! wid
+          closTrace f wid cp sc a >>= \ (a', s, cont) -> do
+            unsafeLiftIO $ modifyIORef' ref (s <>)
+            return (a', (), cont)
+
+
+      , visitedClosVal = \wid cp a -> do
+          let ref = refs Map.! wid
+          visitedClosVal f wid cp a >>= \ s -> do
+            unsafeLiftIO $ modifyIORef' ref (s <>)
+            return ()
+      , visitedCcsVal = \wid ccs -> do
+          let ref = refs Map.! wid
+          visitedCcsVal f wid ccs >>= \ s -> do
+            unsafeLiftIO $ modifyIORef' ref (s <>)
+            return ()
+      , conDescTrace = conDescTrace f
+      , ccsTrace = \wid ccs ccs' -> do
+          let ref = refs Map.! wid
+          ccsTrace f wid ccs ccs' >>= \ s -> do
+            unsafeLiftIO $ modifyIORef' ref (s <>)
+            return ()
+      }
+
+data AsyncTraceResult s = Done s  -- ^ The traversal has finished, the result is the accumulated state.
+                        | Running s -- ^ The traversal is running, the current result
+                        | NotStarted -- ^ The traversal has not started yet.
+                        deriving (Foldable, Traversable, Functor, Show)
+
+
+
+-- | Perform a parallel trace, accumulating state as we go, which can be queried whilst
+-- the traversal is running.
+asyncTraceParFromWithState :: Monoid s
+                           => TraceFunctionsIO a s
+                           -- ^ The tracing function for dealing with closures.
+                           -> [ClosurePtrWithInfo a]
+                           -> DebugM (IO (AsyncTraceResult s), DebugM ())
+                           -- An IO action which can be used to query the current result of the trace, and an action to run the trace.
+asyncTraceParFromWithState f cps = do
+  progressVar <- unsafeLiftIO $ newIORef NotStarted
+  refs <- Map.fromList <$> mapM (\i -> (WorkerId i,) <$> unsafeLiftIO (newIORef mempty)) [0 .. threads - 1]
+  -- Run the tracing action
+  let performAction = do
+        unsafeLiftIO $ writeIORef progressVar (Running ())
+        traceParFromM (stateAccumulator refs f) cps
+        unsafeLiftIO $ writeIORef progressVar (Done ())
+  -- Collect the results
+  let read_results = mconcat <$> mapM (\(_wid, ref) -> readIORef ref) (Map.toList refs)
+  return (reportProgress progressVar read_results,  performAction)
+  where
+    reportProgress :: IORef (AsyncTraceResult ())
+                   -> IO s
+                   -> IO (AsyncTraceResult s)
+    reportProgress progressVar read_results = do
+      progress <- readIORef progressVar
+      traverse (\_ -> read_results) progress
+
+-- | A parallel traversal which accumulates state when visiting closures.
+traceParFromWithState :: Monoid s => TraceFunctionsIO a s
+                        -> [ClosurePtrWithInfo a]
+                        -> DebugM s
+traceParFromWithState f cps = do
+  (read_results, performAction) <- asyncTraceParFromWithState f cps
+  performAction
+  unsafeLiftIO $ do
+    res <- read_results
+    case res of
+      Done s -> return s
+      NotStarted -> error "NotStarted"
+      Running _ -> error "Running"
 
 -- | A generic heap traversal function which will use a small amount of
 -- memory linear in the heap size. Using this function with appropriate
@@ -256,11 +360,11 @@ data TraceFunctionsIO a s =
 -- As performance depends highly on contention, snapshot mode is much more
 -- amenable to parallelisation where the time taken for requests is much
 -- lower.
-traceParFromM :: Monoid s => TraceFunctionsIO a s -> [ClosurePtrWithInfo a] -> DebugM s
+traceParFromM :: TraceFunctionsIO a () -> [ClosurePtrWithInfo a] -> DebugM ()
 traceParFromM k cps = do
   traceMsg ("SPAWNING: " ++ show threads)
   (init_mblocks, work_actives, start)  <- unzip3 <$> mapM (\b -> do
-                                    (ti, working, start) <- initThread b k
+                                    (ti, working, start) <- initThread (WorkerId b) k
                                     return ((fromIntegral b, ti), working, start)) [0 .. threads - 1]
   let ts_map = IM.fromList init_mblocks
       go  = sendToChan (TraceState ts_map)
@@ -285,26 +389,26 @@ waitFinish working = atomically (checkDone working)
 tracePar :: [ClosurePtr] -> DebugM ()
 tracePar = traceParFromM funcs . map (ClosurePtrWithInfo ())
   where
-    nop = const (return ())
+    nop = const (const (return ()))
     funcs = TraceFunctionsIO
       { papTrace = nop
       , srtTrace = nop
       , stackTrace = stack
       , closTrace = clos
-      , visitedClosVal = const (const (return ()))
+      , visitedClosVal = const (const (const (return ())))
       , visitedCcsVal = nop
       , conDescTrace = nop
-      , ccsTrace = const (const (return ()))
+      , ccsTrace = const (const (const (return ())))
       }
 
-    stack :: GenStackFrames SrtCont ClosurePtr -> DebugM ()
-    stack fs =
+    stack :: WorkerId -> GenStackFrames SrtCont ClosurePtr -> DebugM ()
+    stack _ fs =
       let stack_frames = getFrames fs
       in mapM_ (getSourceInfo . tableId . frame_info) stack_frames
 
-    clos :: ClosurePtr -> SizedClosure -> ()
-              -> DebugM ((), (), DebugM () -> DebugM ())
-    clos _cp sc _ = do
+    clos :: WorkerId -> ClosurePtr -> SizedClosure -> ()
+              -> DebugM ((),  (), DebugM () -> DebugM ())
+    clos _ _cp sc _ = do
       let itb = info (noSize sc)
       _traced <- getSourceInfo (tableId itb)
       return ((), (), id)
