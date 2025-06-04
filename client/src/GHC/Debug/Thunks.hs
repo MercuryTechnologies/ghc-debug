@@ -9,7 +9,7 @@ import GHC.Debug.Trace
 import GHC.Debug.Client.Query
 
 
-thunkAnalysis :: [ClosurePtr] -> DebugM (Map.Map (Maybe SourceInformation) Count)
+thunkAnalysis :: [ClosurePtr] -> DebugM (Map.Map (Maybe SourceInformation) CensusStats)
 thunkAnalysis rroots = (\(_, r, _) -> r) <$> runRWST (traceFromM funcs rroots) () (Map.empty)
   where
     funcs = justClosures closAccum
@@ -18,12 +18,12 @@ thunkAnalysis rroots = (\(_, r, _) -> r) <$> runRWST (traceFromM funcs rroots) (
 
     closAccum  :: ClosurePtr
                -> SizedClosure
-               -> (RWST () () (Map.Map (Maybe SourceInformation) Count) DebugM) ()
-               -> (RWST () () (Map.Map (Maybe SourceInformation) Count) DebugM) ()
-    closAccum _ sc k = do
+               -> (RWST () () (Map.Map (Maybe SourceInformation) CensusStats) DebugM) ()
+               -> (RWST () () (Map.Map (Maybe SourceInformation) CensusStats) DebugM) ()
+    closAccum cp sc k = do
           case (noSize sc) of
             ThunkClosure {} ->  do
               loc <- lift $ getSourceLoc sc
-              modify' (Map.insertWith (<>) loc (Count 1))
+              modify' (Map.insertWith (<>) loc (mkCS cp 1))
               k
             _ -> k

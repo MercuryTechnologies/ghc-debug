@@ -259,7 +259,7 @@ profile dbg lvl fp = do
   GD.writeCensusByClosureType fp c
   return c
 
-thunkAnalysis :: Debuggee -> IO (Map.Map (Maybe SourceInformation) GD.Count)
+thunkAnalysis :: Debuggee -> IO (Map.Map (Maybe SourceInformation) GD.CensusStats)
 thunkAnalysis dbg = do
   c <- run dbg $ do
     roots <- GD.gcRoots
