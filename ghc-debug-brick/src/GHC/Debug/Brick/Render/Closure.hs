@@ -1,7 +1,7 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE NamedFieldPuns #-}
-module Render.Closure where
+module GHC.Debug.Brick.Render.Closure where
 
 import Brick
 import qualified Graphics.Vty as Vty
@@ -12,9 +12,9 @@ import qualified GHC.Debug.Types.Ptr as GD
 import qualified GHC.Debug.Types.Closures as GD
 
 import qualified GHC.Debug.Types.Closures as Debug
-import Lib as GD
-import Model
-import Render.Utils
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Utils
 
 era_colors :: [Vty.Color]
 era_colors = [Vty.Color240 n | n <- [17..230]]

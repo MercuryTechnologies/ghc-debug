@@ -9,17 +9,17 @@
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
-module Model
-  ( module Model
-  , module Namespace
-  , module Common
+module GHC.Debug.Brick.Model
+  ( module GHC.Debug.Brick.Model
+  , module GHC.Debug.Brick.Namespace
+  , module GHC.Debug.Brick.Common
   ) where
 
 import Brick (EventM, Widget)
 import Brick.BChan
 import Brick.Forms
+import Brick.Widgets.IOTree
 import Brick.Widgets.List
-import Common
 import Control.Concurrent
 import Data.Int
 import Data.Maybe (fromMaybe)
@@ -27,11 +27,11 @@ import Data.Sequence as Seq
 import Data.Text (Text, pack)
 import qualified Data.Text as T
 import Data.Time
+import GHC.Debug.Brick.Common
+import GHC.Debug.Brick.Lib
+import GHC.Debug.Brick.Namespace
 import qualified Graphics.Vty as Vty
-import IOTree
 import Lens.Micro.Platform
-import Lib
-import Namespace
 import System.Directory
 import System.FilePath
 import Text.Read

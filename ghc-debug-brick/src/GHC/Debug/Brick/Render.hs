@@ -1,29 +1,29 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE NamedFieldPuns #-}
 
-module Render where
+module GHC.Debug.Brick.Render where
 
 import Brick
 import Brick.Forms
 import Brick.Widgets.Border
 import Brick.Widgets.Center (centerLayer, hCenter)
 import Brick.Widgets.List
-import qualified Data.Sequence as Seq
-import qualified Graphics.Vty as Vty
-import Graphics.Vty.Input.Events (Key(..))
-import Lens.Micro.Platform
 import Data.Bool
+import qualified Data.Foldable as F
+import qualified Data.Sequence as Seq
 import Data.Text (Text, pack)
 import qualified Data.Text as T
-import qualified Data.Foldable as F
-
-import IOTree
-import Lib as GD
-import Model
 import Data.Time.Format
-import Update
-import Render.Utils
-import Render.Footer
+import qualified Graphics.Vty as Vty
+import Graphics.Vty.Input.Events (Key (..))
+import Lens.Micro.Platform
+
+import Brick.Widgets.IOTree
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Footer
+import GHC.Debug.Brick.Render.Utils
+import GHC.Debug.Brick.Update
 
 drawSetup :: Text -> Text -> GenericList Name Seq.Seq SocketInfo -> Widget Name
 drawSetup herald other_herald vals =

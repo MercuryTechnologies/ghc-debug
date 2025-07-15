@@ -1,14 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module Render.Footer where
+module GHC.Debug.Brick.Render.Footer where
 
 import Brick
 import Brick.Forms
 import Data.Text (Text)
 
 
-import Model
-import Render.Utils
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Utils
 
 footer :: Int -> Maybe Int -> FooterMode -> Widget Name
 footer n m fmode = vLimit 1 $

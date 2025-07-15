@@ -7,7 +7,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE ViewPatterns #-}
 
-module Update where
+module GHC.Debug.Brick.Update where
 
 import Brick
 import Brick.BChan
@@ -32,27 +32,27 @@ import qualified Graphics.Vty as Vty
 import Graphics.Vty.Input.Events (Key (..))
 import Lens.Micro.Platform
 import qualified Numeric
-import Render.Closure
-import Render.Footer
-import Render.Utils
 import System.Directory
 import System.FilePath
 import Text.Read (readMaybe)
 
-import GHC.Debug.IOTree
-import GHC.Debug.Lib
+import GHC.Debug.Brick.IOTree
+import GHC.Debug.Brick.ClosureDetails
 import qualified GHC.Debug.Profile as GDP
 import GHC.Debug.Profile.Types
 import qualified GHC.Debug.Types.Closures as Debug
 import GHC.Debug.Types.Ptr (arrWordsBS, readInfoTablePtr)
 
-import Action.ArrWords
-import Action.Strings
-import Action.Thunk
-import IOTree
-import Lib as GD
-import Model
-import UI.Async
+import Brick.Widgets.IOTree
+import GHC.Debug.Brick.Action.ArrWords
+import GHC.Debug.Brick.Action.Strings
+import GHC.Debug.Brick.Action.Thunk
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Closure
+import GHC.Debug.Brick.Render.Footer
+import GHC.Debug.Brick.Render.Utils
+import GHC.Debug.Brick.UI.Async
 
 -- ----------------------------------------------------------------------------
 -- Window Management

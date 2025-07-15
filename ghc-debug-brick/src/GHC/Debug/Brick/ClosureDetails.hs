@@ -2,14 +2,14 @@
 {-# LANGUAGE RecordWildCards   #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE LambdaCase #-}
-module GHC.Debug.Lib where
+module GHC.Debug.Brick.ClosureDetails where
 
 import Data.Text (Text, pack)
 import qualified Data.Text as T
 
 import qualified GHC.Debug.Types.Closures as Debug
-import Lib as GD
-import Model
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
 import qualified GHC.Debug.Types.StackAnnotation as GD
 import Data.Maybe (fromMaybe)
 

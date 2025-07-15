@@ -1,13 +1,13 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE OverloadedStrings #-}
-module Render.Histogram where
+module GHC.Debug.Brick.Render.Histogram where
 
 import Brick
 import qualified GHC.Debug.Types as GD
 import GHC.Debug.Types
-import Model
+import GHC.Debug.Brick.Model
 import qualified Data.List as List
-import Render.Utils
+import GHC.Debug.Brick.Render.Utils
 
 -- | Render a histogram with n lines which displays the number of elements in each bucket,
 -- and how much they contribute to the total size.

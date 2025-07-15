@@ -5,7 +5,7 @@
 {-# LANGUAGE ScopedTypeVariables   #-}
 {-# LANGUAGE TemplateHaskell #-}
 
-module IOTree
+module Brick.Widgets.IOTree
   ( IOTree
   , IOTreePath
   , RowState(..)

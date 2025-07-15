@@ -5,7 +5,7 @@
 {-# LANGUAGE ScopedTypeVariables   #-}
 {-# LANGUAGE TemplateHaskell #-}
 
-module Namespace where
+module GHC.Debug.Brick.Namespace where
 
 data Name
   = Setup_KnownDebuggeesList

@@ -1,7 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE OverloadedStrings #-}
-module Action.ArrWords where
+module GHC.Debug.Brick.Action.ArrWords where
 
 import Brick
 import Brick.Widgets.Border
@@ -14,14 +14,14 @@ import qualified Data.Map as M
 import qualified Data.ByteString.Lazy as BS
 import qualified Data.Set as S
 
-import Lib as GD
-import Model
-import Render.Utils
-import Render.Closure
-import UI.Async
-import Render.Histogram
-import GHC.Debug.IOTree
-import GHC.Debug.Lib
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Utils
+import GHC.Debug.Brick.Render.Closure
+import GHC.Debug.Brick.UI.Async
+import GHC.Debug.Brick.Render.Histogram
+import GHC.Debug.Brick.IOTree
+import GHC.Debug.Brick.ClosureDetails
 
 data ArrWordsLine k = CountLine k Int Int | FieldLine ClosureDetails
 

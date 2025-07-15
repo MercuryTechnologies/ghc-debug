@@ -1,4 +1,4 @@
-module UI.Async where
+module GHC.Debug.Brick.UI.Async where
 
 import Brick
 import Brick.BChan
@@ -7,7 +7,7 @@ import Control.Concurrent
 import Lens.Micro.Platform
 import Data.Text (Text)
 
-import Model
+import GHC.Debug.Brick.Model
 import Data.Time.Clock
 
 asyncAction_ :: Text -> IO a -> EventM n OperationalState ()

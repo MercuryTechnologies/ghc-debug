@@ -1,6 +1,6 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE OverloadedStrings #-}
-module Action.Thunk where
+module GHC.Debug.Brick.Action.Thunk where
 
 import Brick
 import Control.Monad (forM)
@@ -10,14 +10,14 @@ import Data.Ord (comparing)
 import Data.Text (pack)
 import Lens.Micro.Platform
 
-import GHC.Debug.IOTree
-import GHC.Debug.Lib
+import GHC.Debug.Brick.IOTree
+import GHC.Debug.Brick.ClosureDetails
 import GHC.Debug.Profile.Types
-import Lib as GD
-import Model
-import Render.Closure
-import Render.Utils
-import UI.Async
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Closure
+import GHC.Debug.Brick.Render.Utils
+import GHC.Debug.Brick.UI.Async
 
 data ThunkLine =
             ThunkLine (Maybe SourceInformation) Count Sample

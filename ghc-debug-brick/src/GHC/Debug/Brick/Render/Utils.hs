@@ -1,12 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Render.Utils where
+module GHC.Debug.Brick.Render.Utils where
 
 import Brick
 import qualified Graphics.Vty as Vty
 import Data.Text (Text)
 import Data.ByteUnits
 
-import Model
+import GHC.Debug.Brick.Model
 
 -- | Vertical space used to separate elements on the same line.
 --

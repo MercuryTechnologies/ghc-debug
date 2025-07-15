@@ -1,18 +1,18 @@
 {-# LANGUAGE NumericUnderscores #-}
 
-module Main where
+module GHC.Debug.Brick.UI where
 
 import Brick
 import Brick.BChan
-import Control.Monad (forever)
 import Control.Concurrent
+import Control.Monad (forever)
 import qualified Graphics.Vty as Vty
 import qualified Graphics.Vty.CrossPlatform as Vty
 
-import Model
-import Update
-import Render
-import Render.Utils
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render
+import GHC.Debug.Brick.Render.Utils
+import GHC.Debug.Brick.Update
 
 {-
   hBox
@@ -42,8 +42,8 @@ myAppAttrMap _appState =
     , (disabledMenuAttr, Vty.withStyle (grey `on` Vty.blue) Vty.bold)
     ]
 
-main :: IO ()
-main = do
+mainApp :: IO ()
+mainApp = do
   eventChan <- newBChan 10
   _ <- forkIO $ forever $ do
     writeBChan eventChan PollTick

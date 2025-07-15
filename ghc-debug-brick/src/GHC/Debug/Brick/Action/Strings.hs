@@ -1,7 +1,7 @@
 
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE OverloadedStrings #-}
-module Action.Strings where
+module GHC.Debug.Brick.Action.Strings where
 
 import Brick
 import Control.Monad (forM)
@@ -12,14 +12,14 @@ import Data.Text (pack)
 import qualified Data.Map as M
 import qualified Data.Set as S
 
-import Lib as GD
-import Model
-import Render.Utils
-import Render.Closure
-import UI.Async
-import Action.ArrWords
-import GHC.Debug.IOTree
-import GHC.Debug.Lib
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Utils
+import GHC.Debug.Brick.Render.Closure
+import GHC.Debug.Brick.UI.Async
+import GHC.Debug.Brick.Action.ArrWords
+import GHC.Debug.Brick.IOTree
+import GHC.Debug.Brick.ClosureDetails
 
 stringsAction :: Debuggee -> EventM n OperationalState ()
 stringsAction dbg = do

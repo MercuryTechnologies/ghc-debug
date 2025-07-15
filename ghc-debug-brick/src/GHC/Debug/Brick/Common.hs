@@ -1,11 +1,11 @@
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE DeriveFunctor #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
-module Common where
+module GHC.Debug.Brick.Common where
 
 import qualified Brick.Types as T
 import Lens.Micro
-import Namespace
+import GHC.Debug.Brick.Namespace
 
 data ProfileLevel = OneLevel | TwoLevel deriving Show
 

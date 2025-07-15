@@ -13,7 +13,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 {-# LANGUAGE NamedFieldPuns #-}
-module Lib
+module GHC.Debug.Brick.Lib
   ( -- * Running/Connecting to a debuggee
     Debuggee
   , debuggeeRun
@@ -147,7 +147,7 @@ import qualified Data.ByteString.Lazy as BS
 import qualified Data.Set as Set
 import Data.Int
 import GHC.Debug.Client.Monad (DebugM)
-import Common
+import GHC.Debug.Brick.Common
 
 initialTraversal :: Debuggee -> IO (HG.HeapGraph Size)
 initialTraversal e = run e $ do

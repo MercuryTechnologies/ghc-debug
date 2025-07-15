@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module GHC.Debug.IOTree where
+module GHC.Debug.Brick.IOTree where
 
 import Brick
 import qualified Data.List as List
@@ -8,10 +8,10 @@ import Lens.Micro.Platform
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import IOTree
-import Lib as GD
-import Model
-import Render.Utils
+import Brick.Widgets.IOTree
+import GHC.Debug.Brick.Lib as GD
+import GHC.Debug.Brick.Model
+import GHC.Debug.Brick.Render.Utils
 
 
 mkIOTree :: Debuggee
