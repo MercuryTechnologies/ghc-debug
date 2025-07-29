@@ -348,7 +348,7 @@ myAppHandleEvent brickEvent = do
           VtyEvent (Vty.EvKey (KChar 'p') []) -> do
             liftIO $ pause debuggee'
             ver <- liftIO $ GD.version debuggee'
-            (rootsTree, initRoots) <- liftIO $ mkSavedAndGCRootsIOTree
+            (rootsTree, initRoots) <- liftIO $ mkSavedAndGCRootsIOTree debuggee'
             put (appState & majorState . mode .~
                         PausedMode
                           (OperationalState Nothing
@@ -392,15 +392,14 @@ myAppHandleEvent brickEvent = do
 
         where
 
-
-        mkSavedAndGCRootsIOTree = do
-          raw_roots <- take 1000 . map ("GC Roots",) <$> GD.rootClosures debuggee'
-          rootClosures' <- liftIO $ mapM (completeClosureDetails debuggee') raw_roots
-          raw_saved <- map ("Saved Object",) <$> GD.savedClosures debuggee'
-          savedClosures' <- liftIO $ mapM (completeClosureDetails debuggee') raw_saved
-          return $ (mkIOTree debuggee' (savedClosures' ++ rootClosures') getChildren renderInlineClosureDesc id
-                   , fmap toPtr <$> (raw_roots ++ raw_saved))
-
+mkSavedAndGCRootsIOTree :: Debuggee -> IO (IOTree ClosureDetails Name, [(Text, Ptr)])
+mkSavedAndGCRootsIOTree debuggee' = do
+  raw_roots <- take 1000 . map ("GC Roots",) <$> GD.rootClosures debuggee'
+  rootClosures' <- liftIO $ mapM (completeClosureDetails debuggee') raw_roots
+  raw_saved <- map ("Saved Object",) <$> GD.savedClosures debuggee'
+  savedClosures' <- liftIO $ mapM (completeClosureDetails debuggee') raw_saved
+  return $ (mkIOTree debuggee' (savedClosures' ++ rootClosures') getChildren renderInlineClosureDesc id
+            , fmap toPtr <$> (raw_roots ++ raw_saved))
 
 
 updateListFrom :: MonadIO m =>
