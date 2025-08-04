@@ -56,6 +56,8 @@ module Lib
   , GD.dereferenceClosure
   , run
   , ccsReferences
+    -- * Stack frames
+  , stackFrameReferences
 
     -- * Common initialisation
   , initialTraversal
@@ -334,6 +336,7 @@ data ListItem ccs srt a b c d
   | ListCCS CCSPtr (GenCCSPayload CCSPtr CCPayload)
   | ListCC CCPayload
   | ListFullClosure (DebugClosure ccs srt a b c d)
+  | ListStackFrame  (DebugStackFrame (GenSrtPayload ClosurePtr) ClosurePtr)
 
 data DebugClosure ccs srt p cd s c
   = Closure
@@ -382,32 +385,36 @@ closureInfoPtr (Closure _ c) = Just (tableId (info (noSize c)))
 infoSourceLocation :: Debuggee -> InfoTablePtr -> IO (Maybe SourceInformation)
 infoSourceLocation e ip = run e $ request (RequestSourceInfo ip)
 
--- | Get the directly referenced closures (with a label) of a closure.
-closureReferences :: Debuggee -> DebugClosure CCSPtr SrtCont PayloadCont ConstrDesc StackCont ClosurePtr -> IO [(String, ListItem CCSPtr SrtCont PayloadCont ConstrDescCont StackCont ClosurePtr)]
-closureReferences e (Stack _ stack) = run e $ do
-  stack' <- bitraverse GD.dereferenceSRT pure stack
+stackFrameReferences ::
+  Debuggee ->
+  DebugStackFrame (GenSrtPayload ClosurePtr) ClosurePtr ->
+  IO [(String, ListItem CCSPtr SrtCont PayloadCont ConstrDescCont StackCont ClosurePtr)]
+stackFrameReferences e frame = do
   let action (GD.SPtr ptr) = ("Pointer", ListFullClosure . Closure ptr <$> GD.dereferenceClosure ptr)
       action (GD.SNonPtr dat) = ("Data:" ++ show dat, return ListData)
+  run e $ do
+    info <- GD.getSourceInfo (tableId (frame_info frame))
+    case info of
+      Just (SourceInformation {infoName = "stg_orig_thunk_info_frame_info"}) ->
+        let [GD.SNonPtr dat] = GD.values frame
+        in return [("Blackhole arising from thunk:", (ListOnlyInfo (InfoTablePtr dat)))]
+      _ -> traverse sequenceA $
 
---      frame_items :: DebugStackFrame
---                        (GenSrtPayload ClosurePtr) ClosurePtr -> GD.DebugM [(String, _)]
-      frame_items frame = do
-          info <- GD.getSourceInfo (tableId (frame_info frame))
-          case info of
-            Just (SourceInformation {infoName = "stg_orig_thunk_info_frame_info"}) ->
-              let [GD.SNonPtr dat] = GD.values frame
-              in return [("Blackhole arising from thunk:", (ListOnlyInfo (InfoTablePtr dat)))]
-            _ -> traverse sequenceA $
+        ("Info: " ++ show (tableId (frame_info frame)), return (ListOnlyInfo (tableId (frame_info frame)))) :
+        [ ("SRT: ", ListFullClosure . Closure srt <$> GD.dereferenceClosure srt)  | Just srt <- [getSrt (frame_srt frame)]]
+        ++ map action (GD.values frame)
 
-             ("Info: " ++ show (tableId (frame_info frame)), return (ListOnlyInfo (tableId (frame_info frame)))) :
-             [ ("SRT: ", ListFullClosure . Closure srt <$> GD.dereferenceClosure srt)  | Just srt <- [getSrt (frame_srt frame)]]
-             ++ map action (GD.values frame)
-
-      add_frame_ix ix (lbl, x) = ("Frame " ++ show ix ++ " " ++ lbl, x)
-  lblAndPtrs <- sequence [ map (add_frame_ix frameIx) <$> (frame_items frame)
-                            | (frameIx, frame) <- zip [(0::Int)..] (GD.getFrames stack')
-                            ]
-  return (concat lblAndPtrs)
+-- | Get the directly referenced closures (with a label) of a closure.
+closureReferences ::
+  Debuggee ->
+  DebugClosure CCSPtr SrtCont PayloadCont ConstrDesc StackCont ClosurePtr ->
+  IO [(String, ListItem CCSPtr SrtCont PayloadCont ConstrDescCont StackCont ClosurePtr)]
+closureReferences e (Stack _ stack) = run e $ do
+  stack' <- bitraverse GD.dereferenceSRT pure stack
+  return $
+    [ ("Frame " ++ show frameIx, ListStackFrame frame)
+    | (frameIx, frame) <- zip [(0::Int)..] (GD.getFrames stack')
+    ]
   {-
   return $ zipWith (\(lbl,ptr) c -> (lbl, Closure ptr c))
             lblAndPtrs

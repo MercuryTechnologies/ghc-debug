@@ -128,6 +128,11 @@ data ClosureDetails = ClosureDetails
   | InfoDetails { _info :: InfoInfo }
   | CCSDetails Text CCSPtr (GenCCSPayload CCSPtr CCPayload)
   | CCDetails Text CCPayload
+  | StackFrameDetails
+  { _label :: Text
+  , _tipe :: ClosureType
+  , _frame :: (GD.DebugStackFrame (GD.GenSrtPayload ClosurePtr) ClosurePtr)
+  }
   | LabelNode { _label :: Text } deriving Show
 
 data RetainerNode = RetainerStackRoot ClosureDetails -- ^ At the root, display the retainer stack as well

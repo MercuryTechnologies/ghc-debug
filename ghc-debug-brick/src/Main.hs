@@ -266,6 +266,10 @@ renderClosureDetails (CCSDetails _ _ptr (Debug.CCSPayload{..})) = vLimit 8 $ vBo
   [ labelled "ID" $ vLimit 1 (str $ show ccsID)
   ] ++ renderCCPayload ccsCc
 renderClosureDetails (CCDetails _ c) = vLimit 8 $ vBox $ renderCCPayload c
+renderClosureDetails (StackFrameDetails t clos_type _) = vLimit 8 $ vBox
+  [ labelled "Label" $ vLimit 1 $ txtLabel t
+  , labelled "Type" $ vLimit 1 $ (str $ show clos_type)
+  ]
 
 renderCCPayload :: CCPayload -> [Widget Name]
 renderCCPayload Debug.CCPayload{..} =
@@ -459,7 +463,10 @@ getChildren d (ClosureDetails c _ _) = do
 getChildren d (CCSDetails _ _ cp) = do
   references <- zip [0 :: Int ..] <$> ccsReferences d cp
   mapM (\(lbl, cc) -> getClosureDetails d (pack (show lbl)) cc) references
-
+getChildren d (StackFrameDetails _ _ frame) = do
+  children <- stackFrameReferences d frame
+  children' <- traverse (traverse (fillListItem d)) children
+  mapM (\(lbl, child) -> getClosureDetails d (pack lbl) child) children'
 
 fillListItem :: Debuggee
              -> ListItem CCSPtr SrtCont PayloadCont ConstrDescCont StackCont ClosurePtr
@@ -469,6 +476,7 @@ fillListItem d (ListFullClosure cd) = ListFullClosure <$> fillConstrDesc d cd
 fillListItem _ ListData = return ListData
 fillListItem _ (ListCCS c1 c2) = return $ ListCCS c1 c2
 fillListItem _ (ListCC c1) = return $ ListCC c1
+fillListItem _ (ListStackFrame s) = return $ ListStackFrame s
 
 mkIOTree :: Debuggee
          -> [a]
@@ -581,6 +589,8 @@ renderInlineClosureDesc (CCSDetails clabel _cptr ccspayload) =
   [ txtLabel clabel, vSpace, txt (prettyCCS ccspayload)]
 renderInlineClosureDesc (CCDetails clabel cc) =
   [ txtLabel clabel, vSpace, txt (prettyCC cc)]
+renderInlineClosureDesc (StackFrameDetails t frameTipe _) =
+  [ txtLabel t, vSpace, txt $ T.pack $ show frameTipe]
 renderInlineClosureDesc closureDesc@(ClosureDetails{}) =
                     [ txtLabel (_labelInParent (_info closureDesc))
                     , colorBar
@@ -647,6 +657,9 @@ getClosureDetails debuggee' label' (ListFullClosure c) = do
       }
     , _excSize = excSize'
     }
+getClosureDetails _ label' (ListStackFrame c) = do
+  let stackFrameTypeOf = Debug.tipe . Debug.decodedTable . Debug.frame_info
+  return $ StackFrameDetails label' (stackFrameTypeOf c) c
 
 getInfoInfo :: Debuggee -> Text -> InfoTablePtr -> IO InfoInfo
 getInfoInfo debuggee' label' infoPtr = do
