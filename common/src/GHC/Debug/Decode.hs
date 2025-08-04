@@ -347,6 +347,7 @@ decodeClosure ver i@(itb, _) c
       MUT_VAR_CLEAN -> decodeMutVar ver i c
       MUT_VAR_DIRTY -> decodeMutVar ver i c
       WEAK -> decodeWeakClosure ver i c
+      COMPACT_NFDATA -> decodeCompactNFData ver i c
       ty
         | CONSTR <= ty && ty <= CONSTR_0_2 ->
             decodeStandardLayout ver (return ()) (\ph pts ws -> ConstrClosure itb ph pts ws (tableId itb)) i c
@@ -379,6 +380,20 @@ decodeWeakClosure ver (infot, _) (_, rc) = decodeFromBS rc $ do
     p@(ClosurePtr w) <- getClosurePtr
     pure $ if w == 0 then Nothing else Just p
   pure $ WeakClosure infot profHeader cfinalizers key value finalizer mlink
+
+decodeCompactNFData :: Version -> (StgInfoTableWithPtr, RawInfoTable) -> (ClosurePtr, RawClosure) -> SizedClosure
+decodeCompactNFData ver (infot, _) (_, rc) = decodeFromBS rc $ do
+  profHeader <- decodeClosureHeader ver
+  totalWords <- getWord64le
+  _autoBlockWords <- getWord64le
+  _hpLim <- getWord64le
+  _hp <- getWord64le
+  _nursery <- getWord64le
+  _last <- getWord64le
+  _hash <- getWord64le
+  _result <- getClosurePtr
+  _link <- getWord64le
+  pure $ CompactNFDataClosure infot profHeader totalWords
 
 decodeMVar :: Version -> (StgInfoTableWithPtr, RawInfoTable) -> (ClosurePtr, RawClosure) -> SizedClosure
 decodeMVar ver (infot, _) (_, rc) = decodeFromBS rc $ do
@@ -546,4 +561,3 @@ decodeInfoTableType i = case i of
   64 -> CONTINUATION
   65 -> N_CLOSURE_TYPES
   n  -> error $ "Unexpected closure type: " ++ show n
-

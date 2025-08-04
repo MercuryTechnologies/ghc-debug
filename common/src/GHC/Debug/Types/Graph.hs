@@ -351,6 +351,7 @@ ppClosure showBox prec c = case c of
     TVarClosure {} -> "_tvar" -- TODO
     MutPrimClosure {} -> "_mutPrim" -- TODO
     PrimClosure {} -> "_prim" -- TODO
+    CompactNFDataClosure {} -> "_compactNFData" -- TODO
     UnsupportedClosure {info} -> (show info)
 
 
@@ -385,4 +386,3 @@ mkReverseGraph (HeapGraph _ hg) = ReverseGraph graph
                     case ma of
                       Nothing -> m
                       Just a -> IM.insertWith IS.union (closurePtrToInt a) (IS.singleton k) m) newMap bs
-
