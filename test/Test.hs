@@ -80,7 +80,7 @@ p_ccs e = do
   run e $ snapshot "agda-now"
   resume e
 
-main = snapshotRun "/home/matt/.local/share/ghc-debug/debuggee/snapshots/cabal-ghc-multi" $ \e -> do
+main = snapshotRun "agda-now" $ \e -> do
   retainers <- run e $ do
     rroots <- gcRoots
     --findRetainersOfConstructor Nothing rroots "UnlinkedBCO"

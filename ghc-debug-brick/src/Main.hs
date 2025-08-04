@@ -681,14 +681,21 @@ handleMain dbg e = do
                     & last_run_time .~ Just (desc, runtime)
                     & footerMode .~ FooterInfo
             AsyncFinished action -> action
-            NewRetainerSample new_samples -> do
+            NewRetainerSample closure_retainer_stack_sample -> do
               let tree = view treeMode os
               case tree of
                 Retainer render t -> do
-                  let root = RetainerStackRoot (head new_samples)
-                  put $ os & treeMode .~ Retainer render (addIOTreeRoots [root] t)
+                  case closure_retainer_stack_sample of
+                    [] -> pure () -- Theoretically, this should never occur.
+                    (new_sample_clos_detail:_) -> do
+                      -- Why do we only need the first element?
+                      -- Because the first element of the 'new_closure_stack_sample'
+                      -- is the closure of interest (or Leaf closure), while the tail
+                      -- is the retainer stack of closures.
+                      let root = RetainerStackRoot new_sample_clos_detail
+                      put $ os & treeMode .~ Retainer render (addIOTreeRoots [root] t)
                 _ ->
-                  -- If a sample is recieved but not displaying a retainer view in the tree for some reason, just ignore it.
+                  -- If a sample is received but not displaying a retainer view in the tree for some reason, just ignore it.
                   return ()
     _ ->
       case view keybindingsMode os of
@@ -1154,6 +1161,10 @@ dispatchFooterInput dbg FSnapshot form = do
 asyncAction_ :: Text -> IO a -> EventM n OperationalState ()
 asyncAction_ desc  action = asyncAction desc action (\_ -> return ())
 
+-- | Abort the currently 'running_task', if there is any, and
+-- set the given 'ThreadId' as the new running task.
+--
+-- This is important to avoid hanging threads and zombies.
 setPendingTask :: ThreadId -> EventM n OperationalState ()
 setPendingTask tid = do
   os <- get
@@ -1175,14 +1186,17 @@ asyncAction desc action final = do
   setPendingTask tid
   modify resetFooter
 
--- Create a retainer tree which we can incrementally add retainer samples to when we recieve them.
+-- | Create a retainer tree which we can incrementally add retainer samples to when we receive them.
 mkIncrementalRetainerTree :: Debuggee ->  IO (IOTree RetainerNode Name, [ClosureDetails] -> IO ())
 mkIncrementalRetainerTree dbg = do
   info_map_ref <- liftIO $ newIORef M.empty
 
   let add_new_sample :: [ClosureDetails] -> IO ()
-      add_new_sample new_samples = do
-        case List.uncons new_samples of
+      add_new_sample new_retainer_stack_sample = do
+        -- We expect this retainer stack to be non-empty.
+        -- The first entry is the "Leaf" node in the tree, while the tail of '[ClosureDetails]'
+        -- is the stack of retainers of the first 'ClosureDetails'.
+        case List.uncons new_retainer_stack_sample of
           Just (k, v) -> do
             let (kk,vv) = (toPtr (_closure k), zipWith (\n cp -> ((T.pack (show n)), (_closure cp))) [0 :: Int ..] v)
             modifyIORef info_map_ref (M.insert kk vv)
