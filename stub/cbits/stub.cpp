@@ -583,6 +583,9 @@ static int handle_command(Socket& sock, const char *buf, uint32_t cmd_len) {
               case STOP_FRAME:
               case CATCH_FRAME:
               case UPDATE_FRAME:
+#ifdef ANN_FRAME
+              case ANN_FRAME:
+#endif
               case RET_SMALL:
               {
                   // Small bitmap

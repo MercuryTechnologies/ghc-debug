@@ -559,5 +559,6 @@ decodeInfoTableType i = case i of
   62 -> SMALL_MUT_ARR_PTRS_FROZEN_CLEAN
   63 -> COMPACT_NFDATA
   64 -> CONTINUATION
-  65 -> N_CLOSURE_TYPES
+  65 -> ANN_FRAME
+  66 -> N_CLOSURE_TYPES
   n  -> error $ "Unexpected closure type: " ++ show n
