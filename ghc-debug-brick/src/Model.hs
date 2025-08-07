@@ -129,9 +129,9 @@ data ClosureDetails = ClosureDetails
   | CCSDetails Text CCSPtr (GenCCSPayload CCSPtr CCPayload)
   | CCDetails Text CCPayload
   | StackFrameDetails
-  { _label :: Text
-  , _tipe :: ClosureType
-  , _frame :: (GD.DebugStackFrame (GD.GenSrtPayload ClosurePtr) ClosurePtr)
+  { _tipe :: ClosureType
+  , _frame :: GD.DebugStackFrame (GD.GenSrtPayload ClosurePtr) ClosurePtr
+  , _info :: InfoInfo
   }
   | LabelNode { _label :: Text } deriving Show
 

@@ -73,6 +73,7 @@ module GHC.Debug.Types.Ptr( -- * InfoTables
                           , arrWordsBS
                           , prettyPrint
                           , printBS
+                          , prettyAddr
                           )  where
 
 import qualified Data.ByteString.Lazy as BSL
@@ -172,8 +173,10 @@ instance Ord ClosurePtr where
 
 instance Show ClosurePtr where
   show (ClosurePtr 0) = "null"
-  show (ClosurePtr p) =  "0x" ++ showHex p ""
+  show (ClosurePtr p) =  prettyAddr p
 
+prettyAddr :: Word64 -> String
+prettyAddr addr = "0x" ++ showHex addr ""
 
 newtype StackPtr = StackPtr Word64
                    deriving (Eq, Ord)

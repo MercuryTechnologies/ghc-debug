@@ -14,6 +14,7 @@
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE LambdaCase #-}
 
 module Main where
 
@@ -49,6 +50,8 @@ import Text.Read (readMaybe)
 
 import qualified GHC.Debug.Profile as GDP
 import GHC.Debug.Profile.Types
+import qualified GHC.Debug.Types.Ptr as GD
+import qualified GHC.Debug.Types.Closures as GD
 import Data.Semigroup
 
 import GHC.Debug.Types.Ptr(readInfoTablePtr, arrWordsBS)
@@ -61,6 +64,8 @@ import Data.Time.Format
 import Data.Time.Clock
 import qualified Numeric
 import Data.IORef
+import qualified GHC.Debug.Types.StackAnnotation as GD
+import Data.Maybe (fromMaybe)
 
 
 drawSetup :: Text -> Text -> GenericList Name Seq.Seq SocketInfo -> Widget Name
@@ -266,9 +271,10 @@ renderClosureDetails (CCSDetails _ _ptr (Debug.CCSPayload{..})) = vLimit 8 $ vBo
   [ labelled "ID" $ vLimit 1 (str $ show ccsID)
   ] ++ renderCCPayload ccsCc
 renderClosureDetails (CCDetails _ c) = vLimit 8 $ vBox $ renderCCPayload c
-renderClosureDetails (StackFrameDetails t clos_type _) = vLimit 8 $ vBox
-  [ labelled "Label" $ vLimit 1 $ txtLabel t
-  , labelled "Type" $ vLimit 1 $ (str $ show clos_type)
+renderClosureDetails (StackFrameDetails _ _ info') = vLimit 8 $ vBox $ concat @[]
+  [ [ labelled "Label" $ vLimit 1 $ txtLabel (_labelInParent info')
+    ]
+  , renderInfoInfo info'
   ]
 
 renderCCPayload :: CCPayload -> [Widget Name]
@@ -463,8 +469,8 @@ getChildren d (ClosureDetails c _ _) = do
 getChildren d (CCSDetails _ _ cp) = do
   references <- zip [0 :: Int ..] <$> ccsReferences d cp
   mapM (\(lbl, cc) -> getClosureDetails d (pack (show lbl)) cc) references
-getChildren d (StackFrameDetails _ _ frame) = do
-  children <- stackFrameReferences d frame
+getChildren d (StackFrameDetails _ sframe _) = do
+  children <- stackFrameReferences d sframe
   children' <- traverse (traverse (fillListItem d)) children
   mapM (\(lbl, child) -> getClosureDetails d (pack lbl) child) children'
 
@@ -589,8 +595,12 @@ renderInlineClosureDesc (CCSDetails clabel _cptr ccspayload) =
   [ txtLabel clabel, vSpace, txt (prettyCCS ccspayload)]
 renderInlineClosureDesc (CCDetails clabel cc) =
   [ txtLabel clabel, vSpace, txt (prettyCC cc)]
-renderInlineClosureDesc (StackFrameDetails t frameTipe _) =
-  [ txtLabel t, vSpace, txt $ T.pack $ show frameTipe]
+renderInlineClosureDesc (StackFrameDetails frameTipe f info') =
+  [ txtLabel (_labelInParent info')
+  , vSpace, txt $ T.pack $ show frameTipe
+  , vSpace, txt $ prettyInfoTablePtr $ GD.tableId $ GD.frame_info f
+  , vSpace, txt (_pretty info')
+  ]
 renderInlineClosureDesc closureDesc@(ClosureDetails{}) =
                     [ txtLabel (_labelInParent (_info closureDesc))
                     , colorBar
@@ -620,6 +630,9 @@ prettyCCS Debug.CCSPayload{ccsCc = cc} = prettyCC cc
 prettyCC :: CCPayload -> Text
 prettyCC Debug.CCPayload{..} =
   T.pack ccLabel <> "   " <> T.pack ccMod <> "   " <> T.pack ccLoc
+
+prettyInfoTablePtr :: InfoTablePtr -> Text
+prettyInfoTablePtr (GD.InfoTablePtr addr) = T.pack $ GD.prettyAddr addr
 
 completeClosureDetails :: Debuggee -> (Text, DebugClosure CCSPtr SrtCont PayloadCont ConstrDescCont StackCont ClosurePtr)
                                             -> IO ClosureDetails
@@ -657,9 +670,40 @@ getClosureDetails debuggee' label' (ListFullClosure c) = do
       }
     , _excSize = excSize'
     }
-getClosureDetails _ label' (ListStackFrame c) = do
+getClosureDetails debuggee' label' (ListStackFrame c) = do
   let stackFrameTypeOf = Debug.tipe . Debug.decodedTable . Debug.frame_info
-  return $ StackFrameDetails label' (stackFrameTypeOf c) c
+      tipe' = stackFrameTypeOf c
+  sourceLoc <- infoSourceLocation debuggee' (Debug.tableId $ Debug.frame_info c)
+  mPrettyClos <- case tipe' of
+    Debug.ANN_FRAME -> do
+      case Debug.values c of
+        [Debug.SPtr annPtr] -> do
+          (dbgClosure, mPayload) <- dereferenceStackAnnotation debuggee' annPtr
+          payload <- case mPayload of
+            Nothing -> pure dbgClosure
+            Just stackAnnoClos -> do
+              payloadClos <- dereferencePtr debuggee' (CP $ GD.stackAnno_payload stackAnnoClos)
+              fillConstrDesc debuggee' payloadClos
+          prettyClos <- closurePretty debuggee' payload
+          pure $ Just $ pack prettyClos
+        vals ->
+          -- If this is not 'SomeStackAnnotation', just display the arguments
+          pure $ Just $ T.unwords $ fmap (showStackValue (pack . show)) vals
+    _ -> pure Nothing
+  return $ StackFrameDetails
+    { _tipe = tipe'
+    , _frame = c
+    , _info = InfoInfo
+      { _labelInParent = label'
+      , _pretty = fromMaybe T.empty mPrettyClos
+      , _sourceLocation = sourceLoc
+      , _closureType = Just $ pack $ show tipe'
+      , _constructor = Nothing
+      , _profHeaderInfo =
+          -- This is a stack closure, there is no profHeader.
+          Nothing
+      }
+    }
 
 getInfoInfo :: Debuggee -> Text -> InfoTablePtr -> IO InfoInfo
 getInfoInfo debuggee' label' infoPtr = do
@@ -677,6 +721,34 @@ getInfoInfo debuggee' label' infoPtr = do
       , _profHeaderInfo = Nothing
       }
 
+showStackValue :: (b -> Text) -> Debug.FieldValue b -> Text
+showStackValue f = \ case
+  Debug.SPtr b -> f b
+  Debug.SNonPtr v -> pack $ show v
+
+dereferenceStackAnnotation ::
+  Debuggee ->
+  ClosurePtr ->
+  IO ( DebugClosure CCSPtr SrtCont PayloadCont ConstrDesc StackCont ClosurePtr
+     , Maybe (GD.StackAnnotation ConstrDesc ClosurePtr ClosurePtr ClosurePtr)
+     )
+dereferenceStackAnnotation dbg clos = do
+  stackClos' <- dereferencePtr dbg (CP clos)
+  stackClos <- fillConstrDesc dbg stackClos'
+  withPayload <- case stackClos of
+    Closure{_closureSized} -> case Debug.unDCS _closureSized of
+      Debug.ConstrClosure{ptrArgs = [typEv, disEv, payload], constrDesc} ->
+        if GD.isSomeStackAnnotationConstrDesc constrDesc
+          then pure $ Just $ GD.StackAnnotation
+                { stackAnno_constr = constrDesc
+                , stackAnno_typeableEv = typEv
+                , stackAnno_displayStackAnnoEv = disEv
+                , stackAnno_payload = payload
+                }
+          else pure Nothing
+      _ -> pure Nothing
+    _ -> pure Nothing
+  pure (stackClos, withPayload)
 
 -- Event handling when the main window has focus
 
