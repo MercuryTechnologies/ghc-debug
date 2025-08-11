@@ -58,6 +58,7 @@ module Lib
   , ccsReferences
     -- * Stack frames
   , stackFrameReferences
+  , dereferenceStackAnnotation
 
     -- * Common initialisation
   , initialTraversal
@@ -131,6 +132,7 @@ import qualified GHC.Debug.CostCentres as GD
 import           GHC.Debug.Retainers (EraRange(..), ClosureFilter(..))
 import qualified GHC.Debug.Snapshot as GD
 import qualified GHC.Debug.Strings as GD
+import qualified GHC.Debug.Types.StackAnnotation as GD
 import qualified GHC.Debug.Types.Version as GD
 import qualified GHC.Debug.Types.Graph as HG
 import qualified GHC.Debug.Thunks as GD
@@ -268,8 +270,6 @@ thunkAnalysis dbg = do
     roots <- GD.gcRoots
     GD.thunkAnalysis roots
   return c
-
-
 
 snapshot :: Debuggee -> FilePath -> IO ()
 snapshot dbg fp = do
@@ -548,8 +548,9 @@ closureReferencesAndLabels pointer stack fccs closure = sequence . map sequence 
                                 , ("Owner", pointer owner)
                                 , ("Queue", pointer queue)
                                 ]
-  OtherClosure {..} -> ("",) . pointer <$> hvalues
   TRecChunkClosure{}  -> [] --TODO
+  CompactNFDataClosure {} -> [] --TODO
+  OtherClosure {..} -> ("",) . pointer <$> hvalues
   UnsupportedClosure {} -> []
   where
   withIxLables elements   = [("[" <> show i <> "]" , pointer x) | (i, x) <- zip [(0::Int)..] elements]
@@ -558,3 +559,27 @@ closureReferencesAndLabels pointer stack fccs closure = sequence . map sequence 
 --  withBitmapLables pap = [("Argument " <> show i   , Left x) | (i, SPtr x) <- zip [(0::Int)..] (getValues pap)]
 
 --
+
+dereferenceStackAnnotation ::
+  Debuggee ->
+  ClosurePtr ->
+  IO ( DebugClosure CCSPtr SrtCont PayloadCont ConstrDesc StackCont ClosurePtr
+     , Maybe (GD.StackAnnotation ConstrDesc ClosurePtr ClosurePtr ClosurePtr)
+     )
+dereferenceStackAnnotation dbg clos = do
+  stackClos' <- dereferencePtr dbg (CP clos)
+  stackClos <- fillConstrDesc dbg stackClos'
+  withPayload <- case stackClos of
+    Closure{_closureSized} -> case GD.unDCS _closureSized of
+      GD.ConstrClosure{ptrArgs = [typEv, disEv, payload], constrDesc} ->
+        if GD.isSomeStackAnnotationConstrDesc constrDesc
+          then pure $ Just $ GD.StackAnnotation
+                { stackAnno_constr = constrDesc
+                , stackAnno_typeableEv = typEv
+                , stackAnno_displayStackAnnoEv = disEv
+                , stackAnno_payload = payload
+                }
+          else pure Nothing
+      _ -> pure Nothing
+    _ -> pure Nothing
+  pure (stackClos, withPayload)

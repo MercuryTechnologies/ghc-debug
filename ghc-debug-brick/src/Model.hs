@@ -15,28 +15,27 @@ module Model
   , module Common
   ) where
 
+import Brick (EventM, Widget)
+import Brick.BChan
+import Brick.Forms
+import Brick.Widgets.List
+import Common
+import Control.Concurrent
+import Data.Int
 import Data.Maybe (fromMaybe)
 import Data.Sequence as Seq
-import Lens.Micro.Platform
+import Data.Text (Text, pack)
+import qualified Data.Text as T
 import Data.Time
+import qualified Graphics.Vty as Vty
+import IOTree
+import Lens.Micro.Platform
+import Lib
+import Namespace
 import System.Directory
 import System.FilePath
-import Data.Text(Text, pack)
-import qualified Data.Text as T
 import Text.Read
 
-import Brick.Forms
-import Brick.BChan
-import Brick (EventM, Widget)
-import Brick.Widgets.List
-
-import Namespace
-import Common
-import Lib
-import IOTree
-import Control.Concurrent
-import qualified Graphics.Vty as Vty
-import Data.Int
 import GHC.Debug.Client (ccID)
 import GHC.Debug.Client.Monad (DebugM)
 import GHC.Debug.CostCentres (findAllChildrenOfCC)
@@ -274,6 +273,7 @@ data OperationalState = OperationalState
     , _version :: GD.Version
     }
 
+
 clearFilters :: OperationalState -> OperationalState
 clearFilters os = os { _filters = [] }
 
@@ -353,3 +353,9 @@ makeLenses ''ConnectedMode
 makeLenses ''OperationalState
 makeLenses ''SocketInfo
 makeLenses ''OverlayMode
+
+resetFooter :: OperationalState -> OperationalState
+resetFooter l = (set footerMode FooterInfo l)
+
+footerMessage :: Text -> OperationalState -> OperationalState
+footerMessage t l = (set footerMode (FooterMessage t) l)
