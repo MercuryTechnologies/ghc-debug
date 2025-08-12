@@ -39,6 +39,10 @@ renderSourceInformation (SourceInformation name cty ty label' modu loc) =
     , labelled "Location" $ vLimit 1 (str loc)
     ]
 
+renderInlineSourceInformation :: SourceInformation -> Widget n
+renderInlineSourceInformation (SourceInformation _name _cty _ty label' modu loc) =
+    str label' <+> vSpace <+> str modu <+> txt ":" <+> str loc
+
 renderClosureDetails :: ClosureDetails -> Widget Name
 renderClosureDetails (cd@(ClosureDetails {})) =
   vLimit 8 $
@@ -111,11 +115,17 @@ renderInlineClosureDesc (CCSDetails clabel _cptr ccspayload) =
   [ txtLabel clabel, vSpace, txt (prettyCCS ccspayload)]
 renderInlineClosureDesc (CCDetails clabel cc) =
   [ txtLabel clabel, vSpace, txt (prettyCC cc)]
-renderInlineClosureDesc (StackFrameDetails frameTipe f info') =
-  [ txtLabel (_labelInParent info')
-  , vSpace, txt $ T.pack $ show frameTipe
-  , vSpace, txt $ prettyInfoTablePtr $ GD.tableId $ GD.frame_info f
-  , vSpace, txt (_pretty info')
+renderInlineClosureDesc (StackFrameDetails frameTipe f info') = concat $
+  [ [ txtLabel (_labelInParent info')
+    , vSpace, txt $ T.pack $ show frameTipe
+    , vSpace, txt $ prettyInfoTablePtr $ GD.tableId $ GD.frame_info f
+    ]
+  , if T.null (_pretty info')
+      then []
+      else [ vSpace, txt (_pretty info') ]
+  , case _sourceLocation info' of
+      Nothing -> []
+      Just sourceInfo -> [ vSpace, renderInlineSourceInformation sourceInfo ]
   ]
 renderInlineClosureDesc closureDesc@(ClosureDetails{}) =
                     [ txtLabel (_labelInParent (_info closureDesc))
